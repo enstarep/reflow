@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "reflow",
+  "version": "${reflow_version}",
+  "name": "Reflow",
+  "description": "A Fabric tool that optimizes mod loading",
+  "authors": [ "enstarep" ],
+  "contact": {
+    "issues": "https://github.com/enstarep/reflow/issues",
+    "sources": "https://github.com/enstarep/reflow"
+  },
+  "license": "MIT",
+  "icon": "logo.png",
+  "environment": "*",
+  "custom": { "reflow_builtwith": "${loader_version}" }
+}
