@@ -1,1 +1,126 @@
-// later...
+plugins {
+    id 'java'
+    id("com.gradleup.shadow") version "9.0.0"
+}
+
+group = 'enstarep.reflow'
+version = "${reflow_version}"
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
+}
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.fabricmc.net/' }
+}
+
+dependencies {
+    compileOnly 'com.google.code.gson:gson:2.10.1'
+    compileOnly "net.fabricmc:fabric-loader:${loader_version}"
+
+    implementation 'net.bytebuddy:byte-buddy:1.15.11'
+    implementation 'net.bytebuddy:byte-buddy-agent:1.15.11'
+}
+
+tasks.named('jar') {
+    enabled = false
+}
+
+tasks.register('generate_json') {
+    def outputDir = layout.buildDirectory.dir('generated/reflow-version')
+    outputs.dir(outputDir)
+
+    doLast {
+        def dir = outputDir.get().asFile
+        dir.mkdirs()
+
+        def json = """{
+  "reflow_version": "${project.reflow_version}",
+  "builtwith": "${project.loader_version}"
+}
+"""
+        new File(dir, 'reflow_version.json').text = json
+    }
+}
+
+shadowJar {
+    archiveClassifier.set('')
+    relocate 'net.bytebuddy', 'enstarep.reflow.shaded.net.bytebuddy'
+
+    manifest {
+        attributes(
+            'Premain-Class': 'enstarep.reflow.EntryPoint',
+            // 'Agent-Class': 'enstarep.reflow.EntryPoint',
+            'Can-Redefine-Classes': 'true'
+            // 'Can-Retransform-Classes': 'true'
+        )
+
+        attributes.remove('Multi-Release')
+    }
+
+    exclude 'win32-x86/attach_hotspot_windows.dll'
+    exclude 'win32-x86-64/attach_hotspot_windows.dll'
+
+    exclude { details ->
+        def path = details.path
+        if (path.startsWith('META-INF/')) {
+            return path != 'META-INF/MANIFEST.MF'
+        }
+        return false
+    }
+
+    from(projectDir) {
+        include 'LICENSE', 'THIRD_PARTY_LICENSES', "icon.png"
+    }
+
+    from(projectDir) {
+        include 'fabric.mod.json'
+        filter { line ->
+            line
+                .replace('${reflow_version}', project.reflow_version)
+                .replace('${loader_version}', project.loader_version)
+        }
+    }
+
+    from(generate_json)
+    dependsOn generate_json
+}
+
+tasks.named('assemble') { dependsOn shadowJar }
+tasks.named('build')    { dependsOn shadowJar }
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xmaxerrs', '1']
+}
+
+tasks.register('verify_shaded') {
+    dependsOn shadowJar
+    doLast {
+        def jarFile = shadowJar.archiveFile.get().asFile
+        println ">>> Checking: ${jarFile}"
+        def zip = new java.util.zip.ZipFile(jarFile)
+        try {
+            def entries = zip.entries().collect { it.name }
+            def shaded = entries.findAll {
+                it.startsWith('enstarep/reflow/shaded/net/bytebuddy/')
+            }
+            println ">>> shaded byte-buddy entries: ${shaded.size()}"
+            if (shaded.isEmpty()) {
+                def raw = entries.findAll { it.startsWith('net/bytebuddy/') }
+                println ">>> raw byte-buddy entries (not relocate): ${raw.size()}"
+                throw new GradleException("byte-buddy ddidn't get shaded in ${jarFile.name}")
+            }
+            ['enstarep/reflow/shaded/net/bytebuddy/ByteBuddy.class',
+             'enstarep/reflow/shaded/net/bytebuddy/agent/ByteBuddyAgent.class'
+            ].each { c ->
+                println ">>> ${c} exists = ${zip.getEntry(c) != null}"
+            }
+        } finally {
+            zip.close()
+        }
+    }
+}
